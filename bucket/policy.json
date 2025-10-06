@@ -1,0 +1,10 @@
+{
+  "Rules": [{
+    "ID": "CleanOldVersions",
+    "Status": "Enabled",
+    "Expiration": {
+      "Days": 14,
+      "ExpiredObjectDeleteMarker": true
+    }
+  }]
+}

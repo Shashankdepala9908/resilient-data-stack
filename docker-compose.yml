@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  store:
+    image: minio/minio:latest
+    container_name: store
+    command: server /data --console-address ":9001"
+    ports:
+      - "9004:9004"
+      - "9005:9005"
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
+    volumes:
+      - minio_vol:/data
+    secrets:
+      - minio_user
+      - minio_password
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+
+  bootstrapper:
+    image: minio/mc:latest
+    container_name: bootstrapper
+    depends_on:
+      store:
+        condition: service_healthy
+    entrypoint: ["/bin/sh","-c"]
+    command: >
+      '
+      mc alias set local http://store:9000 $(cat /run/secrets/minio_user) $(cat /run/secrets/minio_password);
+      mc mb --ignore-existing local/gallery;
+      mc mb --ignore-existing local/thumbs;
+      mc version enable local/gallery;
+      mc ilm import local/gallery < /policy.json;
+      echo "Buckets configured";
+      '
+    volumes:
+      - ./bucket/policy.json:/policy.json:ro
+    secrets:
+      - minio_user
+      - minio_password
+
+  dbnode:
+    image: postgres:16-alpine
+    container_name: dbnode
+    environment:
+      POSTGRES_USER_FILE: /run/secrets/db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_DB: appdb
+    volumes:
+      - pg_vol:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    secrets:
+      - db_user
+      - db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $(cat /run/secrets/db_user) -d appdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  archiver:
+    image: alpine:3.20
+    container_name: archiver
+    depends_on:
+      - dbnode
+      - store
+    volumes:
+      - pg_vol:/src/db:ro
+      - minio_vol:/src/minio:ro
+      - ./snapshots:/snapshots
+      - ./jobs/run-backup.sh:/run-backup.sh:ro
+    environment:
+      BACKUP_KEY_FILE: /run/secrets/backup_key
+    secrets:
+      - backup_key
+    command: sh -c "apk add --no-cache gnupg coreutils >/dev/null && sh /run-backup.sh"
+
+volumes:
+  minio_vol:
+    name: minio_vol
+  pg_vol:
+    name: pg_vol
+
+secrets:
+  minio_user:
+    file: ./env/secrets/minio_user.txt
+  minio_password:
+    file: ./env/secrets/minio_password.txt
+  db_user:
+    file: ./env/secrets/db_user.txt
+  db_password:
+    file: ./env/secrets/db_password.txt
+  backup_key:
+    file: ./env/secrets/backup_key.txt

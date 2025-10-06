@@ -1,0 +1,9 @@
+env/secrets/
+snapshots/*.tar.gz
+snapshots/*.gpg
+snapshots/*.sha512
+volumes/
+.DS_Store
+*.env
+.vscode/
+.idea/
